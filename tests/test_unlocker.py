@@ -27,6 +27,13 @@ def test_looks_blocked_challenge_phrase():
     assert looks_blocked(200, "Please enable JavaScript and cookies to continue") == "challenge"
 
 
+def test_looks_blocked_jina_upstream_error_wrapper():
+    # Jina returns HTTP 200 with an error notice when the upstream blocks it;
+    # that wrapper is not real content and must be treated as blocked.
+    body = "Title: g2.com\nWarning: Target URL returned error 403: Forbidden\n"
+    assert looks_blocked(200, body) == "challenge"
+
+
 def test_looks_blocked_ignores_vendor_sensor_name():
     # Legit pages embed bot-sensor scripts (Zillow ships PerimeterX). Vendor names
     # must NOT be treated as a block — only block-page phrases are.

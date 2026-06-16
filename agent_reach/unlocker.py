@@ -49,6 +49,7 @@ _BLOCK_PHRASES = (
     "please verify you are a human",
     "request unsuccessful. incapsula incident",
     "captcha-delivery.com",
+    "target url returned error",  # Jina relay's HTTP-200 wrapper around an upstream block
 )
 
 _MIN_CHARS = 500
@@ -135,8 +136,53 @@ def _fetch_jina(url: str, timeout: int = 40) -> Tuple[int, str]:
         return resp.status, resp.read().decode("utf-8", "replace")
 
 
-def _fetch_stealth(url: str, timeout: int = 60) -> Tuple[int, str]:
-    raise NotImplementedError("stealth-browser tier-2 not implemented yet")
+def _fetch_stealth(url: str, timeout: int = 60) -> Tuple[Optional[int], str]:
+    """Tier-2: render with an undetected headless Chromium (patchright).
+
+    Lazy by construction — patchright is imported and the browser launched only
+    when this backend is reached, then torn down immediately, so it costs memory
+    only on the hard pages that tier-1 could not crack (keeps a 16GB box happy).
+
+    Auto-resolves non-interactive JS / Cloudflare "managed" challenges by letting
+    the page execute and polling until the challenge markup clears. Interactive
+    CAPTCHA (DataDome, Turnstile click-to-verify) is the honest ceiling and will
+    still come back as a challenge page.
+    """
+    try:
+        from patchright.sync_api import sync_playwright
+    except ImportError as e:  # pragma: no cover - environment dependent
+        raise RuntimeError(
+            "stealth-browser backend needs patchright: "
+            "pip install patchright && patchright install chromium"
+        ) from e
+
+    ms = int(timeout * 1000)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(
+                user_agent=_UA_REAL, locale="en-US",
+                viewport={"width": 1280, "height": 800},
+            )
+            page = ctx.new_page()
+            resp = page.goto(url, wait_until="domcontentloaded", timeout=ms)
+            init_status = resp.status if resp else None
+            html = page.content()
+            # Wait (bounded) for a managed JS challenge to auto-resolve.
+            waited = 0
+            while waited < 15000 and looks_blocked(200, html) == "challenge":
+                page.wait_for_timeout(1500)
+                waited += 1500
+                try:
+                    html = page.content()
+                except Exception:  # noqa: BLE001 - page may navigate mid-read
+                    break
+            # If the challenge cleared, the real status is 200 regardless of the
+            # initial challenge response; otherwise keep the original status.
+            status = 200 if looks_blocked(200, html) is None else init_status
+            return status, html
+        finally:
+            browser.close()
 
 
 # ── the ladder ───────────────────────────────────────────────────────────────
@@ -171,6 +217,10 @@ def fetch(url: str, backends: Optional[List[str]] = None,
                 text = body  # Jina already returns markdown
             elif backend == "stealth-browser":
                 status, body = _fetch_stealth(url)
+                reason = looks_blocked(status, body)
+                if reason:
+                    attempts.append((backend, reason))
+                    continue
                 text = html_to_text(body, url)
             else:
                 attempts.append((backend, "unknown-backend"))
