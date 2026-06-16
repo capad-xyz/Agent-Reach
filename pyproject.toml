@@ -35,12 +35,14 @@ dependencies = [
     "pyyaml>=6.0",
     "rich>=13.0",
     "yt-dlp>=2024.0",
+    "curl_cffi>=0.7",
+    "trafilatura>=1.8",
 ]
 
 [project.optional-dependencies]
-browser = ["playwright>=1.40"]
+browser = ["patchright>=1.50"]  # tier-2 stealth-browser backend (undetected Playwright)
 cookies = ["browser-cookie3>=0.19"]
-all = ["playwright>=1.40", "mcp[cli]>=1.0", "browser-cookie3>=0.19"]
+all = ["patchright>=1.50", "mcp[cli]>=1.0", "browser-cookie3>=0.19"]
 dev = [
     "pytest>=8.0",
     "ruff>=0.8",
